@@ -3,19 +3,25 @@ import { Request, Response, NextFunction, Router } from "express";
 import { isDuplicateMessage } from "./store/sessionStore";
 import { handleMessage } from "./flows/bookingFlow";
 import { waitUntil } from "@vercel/functions";
+import { getLogger } from "./logging";
+
+const log = getLogger("webhook");
 const router = Router();
 
 
 function verifySignature(req: Request, res: Response, next: NextFunction) {
+  log.debug("verifying signature");
+
   const signature = req.get("x-hub-signature-256");
   const appSecret = process.env.META_APP_SECRET;
 
   if (!appSecret) {
-    console.error("[webhook] META_APP_SECRET is not set — refusing request");
+    log.error("META_APP_SECRET is not set — refusing request");
     return res.sendStatus(500);
   }
 
   if (!signature) {
+    log.warn("missing x-hub-signature-256 header");
     return res.sendStatus(401);
   }
 
@@ -28,6 +34,7 @@ function verifySignature(req: Request, res: Response, next: NextFunction) {
   const b = Buffer.from(expected);
 
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    log.warn("signature mismatch");
     return res.sendStatus(401);
   }
 
@@ -37,8 +44,10 @@ function verifySignature(req: Request, res: Response, next: NextFunction) {
 router.get("/", (req: Request, res: Response) => {
   
   if (req.query["hub.verify_token"] === process.env.VERIFY_TOKEN) {
+    log.info("webhook verified");
     return res.send(req.query["hub.challenge"]);
   }
+  log.warn("webhook verification failed: verify token mismatch");
   res.sendStatus(403);
 });
 
@@ -60,24 +69,24 @@ router.post("/", verifySignature, async (req:Request, res:Response) => {
   if (!msg) return;
 
   // The business number that received this message; PHONE_NUMBER_ID must match it.
-  console.log("[webhook] received on:", entry?.id, entry?.changes?.[0]?.value?.metadata);
+  log.info("message received", {
+    entryId: entry?.id,
+    metadata: entry?.changes?.[0]?.value?.metadata,
+    messageId: msg.id,
+    type: msg.type,
+  });
 
   // On Vercel, keep the function alive until processing finishes.
   waitUntil(
     (async () => {
       try {
         if (await isDuplicateMessage(msg.id)) {
-          console.log("[webhook] duplicate delivery, skipping:", msg.id);
+          log.info("duplicate delivery, skipping", { messageId: msg.id });
           return;
         }
         await handleMessage(msg.from, msg);
       } catch (err: any) {
-        console.error(
-          "[webhook] error:",
-          err?.config?.url,
-          err?.response?.status,
-          JSON.stringify(err?.response?.data) || err?.message,
-        );
+        log.error("message processing failed", err);
       }
     })(),
   );

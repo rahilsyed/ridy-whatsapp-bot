@@ -1,6 +1,9 @@
 // src/services/authService.js
 import crypto from "crypto";
 import axios from "axios";
+import { getLogger } from "../logging";
+
+const log = getLogger("auth");
 const api = axios.create({
   baseURL: process.env.BASE_URL,
 });
@@ -39,7 +42,7 @@ export const verify = async (loginHandle: string, code: string) => {
   });
 
   const { access_token, refresh_token, expires_in, id } = res.data;
-  console.log("[verify] logged in customer:", id);
+  log.info("customer logged in", { customerId: id });
 
   return {
     token: access_token as string,

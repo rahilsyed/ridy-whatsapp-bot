@@ -2,6 +2,7 @@ import 'dotenv/config'
 import axios from "axios";
 import { randomUUID as uuid } from "crypto";
 import { deleteSession, getSession, setSession } from "../store/sessionStore";
+import { getLogger } from "../logging";
 import {
   sendBookingConfirmation,
   sendButtons,
@@ -14,6 +15,8 @@ import {
 import { login, verify } from "../services/authService";
 import { ensureRegistered } from "../services/profileService";
 import { reverseGeocode, searchPlaces } from "../services/placesService";
+
+const log = getLogger("booking");
 
 const BASE_URL = process.env.BASE_URL;
 
@@ -30,13 +33,13 @@ const STATIC_VEHICLES = [
 ];
 
 async function getVehicleTypes(token: any, customerId: any, coordinates: any) {
-  console.log("[getVehicleTypes] using STATIC_VEHICLES (API disabled)");
+  log.debug("getVehicleTypes: using STATIC_VEHICLES (API disabled)");
   return STATIC_VEHICLES;
 
   // TODO: restore when the new vehicles endpoint is ready (path/response may change).
   // const [longitude, latitude] = coordinates;
   // const url = `${BASE_URL}/services/${SERVICE_ID}/vehicles`;
-  // console.log("[getVehicleTypes] GET", url);
+  // log.debug("getVehicleTypes: GET", { url });
   //
   // const res = await axios.get(url, {
   //   params: { customerId, latitude, longitude },
@@ -46,8 +49,7 @@ async function getVehicleTypes(token: any, customerId: any, coordinates: any) {
   //   },
   // });
   //
-  // console.log("[getVehicleTypes] status:", res.status);
-  // console.log("[getVehicleTypes] response:", JSON.stringify(res.data, null, 2));
+  // log.debug("getVehicleTypes: response", { status: res.status, data: res.data });
   //
   // return res.data.data;
 }
@@ -100,7 +102,7 @@ async function createOrder(session: any, phone: string) {
     proposed_price_minor: PROPOSED_PRICE_MINOR,
   };
 
-  console.log("[createOrder] payload123:", JSON.stringify(payload, null, 2));
+  log.debug("createOrder: payload", payload);
 
   const res = await axios.post(`${BASE_URL}/order/v1/orders`, payload, {
     headers: {
@@ -111,7 +113,7 @@ async function createOrder(session: any, phone: string) {
     timeout: 15000,
   });
 
-  console.log("[createOrder] response:", JSON.stringify(res.data, null, 2));
+  log.info("createOrder: response", res.data);
   return res;
 }
 
@@ -145,7 +147,7 @@ async function cancelOrder(token: string, orderId: string) {
       timeout: 15000,
     },
   );
-  console.log("[cancelOrder] response:", JSON.stringify(res.data, null, 2));
+  log.info("cancelOrder: response", res.data);
   return res.data;
 }
 
@@ -175,7 +177,7 @@ function extractLocation(msg: any) {
 // ---- Main Flow ---- //
 
 export const handleMessage = async (phone: any, msg: any): Promise<void> => {
-  console.log("msg is here ", msg);
+  log.debug("handleMessage: incoming", msg);
 
   let session = await getSession(phone);
 
@@ -286,7 +288,7 @@ export const handleMessage = async (phone: any, msg: any): Promise<void> => {
         } catch (verifyErr: any) {
           const verifyStatus = verifyErr?.response?.status;
           if (verifyStatus >= 400 && verifyStatus < 500) {
-            console.error("[verify] rejected:", verifyErr.response.data);
+            log.warn("verify: code rejected", verifyErr.response.data);
             await sendMessage(
               phone,
               "❌ That code is invalid or expired. Please try again, or reply *resend* for a new code.",
@@ -741,7 +743,7 @@ export const handleMessage = async (phone: any, msg: any): Promise<void> => {
         const cancelledOrderId = session.lastOrderId;
         try {
           const cancelled = await cancelOrder(session.auth.token, cancelledOrderId);
-          console.log("[cancel] order", cancelled.id, "state:", cancelled.state);
+          log.info("cancel: order cancelled", { orderId: cancelled.id, state: cancelled.state });
         } catch (cancelErr: any) {
           const cancelStatus = cancelErr?.response?.status;
           // 401 = token expired: let the main handler re-login.
@@ -749,7 +751,7 @@ export const handleMessage = async (phone: any, msg: any): Promise<void> => {
             throw cancelErr;
           }
           // 4xx: the backend refused, e.g. the ride already started.
-          console.error("[cancel] rejected:", cancelErr.response.data);
+          log.warn("cancel: rejected by backend", cancelErr.response.data);
           session.step = "POST_BOOKING";
           await sendButtons(
             phone,
@@ -777,7 +779,7 @@ export const handleMessage = async (phone: any, msg: any): Promise<void> => {
     }
   } catch (err: any) {
     const status = err?.response?.status;
-    console.error("Flow Error:", err?.response?.data || err.message);
+    log.error("flow error", err);
 
     if (status === 401 && session?.auth?.token) {
       // Customer token expired — restart auth. login() can fail too, so guard it
@@ -791,10 +793,7 @@ export const handleMessage = async (phone: any, msg: any): Promise<void> => {
         );
         await setSession(phone, { step: "ASK_OTP", loginHandle });
       } catch (loginErr: any) {
-        console.error(
-          "Re-login failed:",
-          loginErr?.response?.data || loginErr.message,
-        );
+        log.error("re-login failed", loginErr);
         await sendMessage(phone, "⚠️ Something went wrong. Please try again.");
       }
     } else {

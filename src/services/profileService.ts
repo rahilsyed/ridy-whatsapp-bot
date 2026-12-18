@@ -1,5 +1,8 @@
 // src/services/profileService.ts
 import axios from "axios";
+import { getLogger } from "../logging";
+
+const log = getLogger("profile");
 
 const api = axios.create({
   baseURL: process.env.BASE_URL,
@@ -68,10 +71,10 @@ export const ensureRegistered = async (
         `Registration ${existing.id} for customer ${customerId} is ${existing.status}`,
       );
     }
-    console.log("[profile] customer already registered:", customerId);
+    log.info("customer already registered", { customerId });
   } else {
     const created = await register(token, customerId, serviceProfileId, phone);
-    console.log("[profile] registered customer:", customerId, "registration:", created?.id);
+    log.info("customer registered", { customerId, registrationId: created?.id });
   }
 
   return serviceProfileId;
